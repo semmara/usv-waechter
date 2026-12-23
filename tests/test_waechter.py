@@ -135,7 +135,7 @@ class Ereignisse(unittest.TestCase):
 
     def umgebung(self):
         return {**dict(os.environ, NUT_PORT=str(self.nut_port), NTFY_URL=f"http://127.0.0.1:{self.ntfy_port}",
-                    TOKEN_DATEI=self.pfad("token.env"), DATEN=self.ordner, INTERVALL=str(TAKT),
+                    TOKEN_DATEI=self.pfad("token.env"), DATEN=self.ordner, INTERVALL=str(TAKT), INTERVALL_MIN="0.05",
                     RB_ENTWARNEN="6", BOOT_ID_DATEI=self.pfad("boot_id"), PROC_STAT=self.pfad("stat"),
                     PULS_DATEI=self.pfad("puls"), TZ="Europe/Berlin", PYTHONIOENCODING="utf-8"),
                 **self.extra}
@@ -562,6 +562,53 @@ class Ereignisse(unittest.TestCase):
                 self.assertNotIn("nimmt wieder", self.protokoll())
                 self.stop()
                 os.remove(self.pfad("zustand.json"))
+
+    def test_einmaliger_sendefehler_erholt_sich(self):
+        ersatz = self.mit_ersatz(None)
+        self.extra.update(HAUPT_PRUEFEN="0.2", SENDEFEHLER_RUHE="2")
+        self.ntfy.status = 500
+        self.start()
+        self.usv("OB")
+        self.abfragen(4)
+        self.assertEqual([p["title"] for p in ersatz.post], ["Stromausfall"])
+        self.ntfy.status = 200
+        self.assertEqual(self.gesund(STAU_MAX="0"), 1)
+        frist = time.time() + 10
+        while self.gesund(STAU_MAX="0") and time.time() < frist:
+            time.sleep(0.1)
+        self.assertEqual(self.gesund(STAU_MAX="0"), 0, self.protokoll())
+
+    def test_ipv6_adresse_ohne_port(self):
+        code = ("import http.client, waechter as w\n"
+                "def merken(self): print(self.host, self.port); raise OSError\n"
+                "http.client.HTTPConnection.connect = http.client.HTTPSConnection.connect = merken\n"
+                "for u in ('http://[fd00::10]', 'https://[fd00::abcd]', 'https://[fd00::10]:8443', 'http://ntfy'):\n"
+                "    try: w.ntfy_anfrage(u, None, 'GET', '/')\n"
+                "    except OSError: pass\n")
+        self.assertEqual(self.python(code), "fd00::10 80\nfd00::abcd 443\nfd00::10 8443\nntfy 80")
+
+    def test_intervall_wird_begrenzt(self):
+        for wert, erwartet in (("0", "1.0"), ("-5", "1.0"), ("60", "30.0"), ("nan", "10.0"), ("x", "10.0"), ("15", "15.0")):
+            self.assertEqual(self.python("import waechter as w; print(w.INTERVALL)", INTERVALL=wert, INTERVALL_MIN="1"),
+                             erwartet, wert)
+
+    def python(self, code, **extra):
+        aus = subprocess.run([sys.executable, "-B", "-c", code], cwd=os.path.dirname(os.path.abspath(SKRIPT)),
+                             env={**self.umgebung(), **extra}, capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(aus.returncode, 0, aus.stderr)
+        return aus.stdout.strip()
+
+    def test_unendliche_werte(self):
+        for wert in ("inf", "-Infinity", "1e999", "nan"):
+            with self.subTest(wert=wert):
+                self.ntfy.post.clear()
+                self.usv("OB", battery_charge=wert, battery_runtime=wert)
+                self.start()
+                self.warte("Stromausfall")
+                self.assertIn("Akkustand: unbekannt\nRestlaufzeit: unbekannt", self.ntfy.post[0]["message"])
+                self.stop()
+                os.remove(self.pfad("zustand.json"))
+        self.assertEqual(self.python("import status as s; print(s.einheit({'x': 'inf'}, 'x', '{:.0f} %'))"), "unbekannt")
 
     def test_umleitung_faellt_ohne_meldung_auf(self):
         self.extra = {"HAUPT_PRUEFEN": "0.2"}

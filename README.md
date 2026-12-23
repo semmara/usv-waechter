@@ -82,7 +82,8 @@ sie annimmt, aber länger als 10 Sekunden nicht antwortet. Wiederholungen tragen
 **Healthcheck:** „unhealthy“, wenn die Abfrage hängt, eine ntfy-Adresse falsch eingetragen ist, `data/` nicht beschreibbar ist, Nachrichten seit mehr als 15 Minuten warten
 oder der Hauptserver so lange gestört ist (z. B. Token ungültig), auch wenn ein Ausweichserver einspringt. Der Hauptserver wird dafür
 alle 5 Minuten geprüft, ohne etwas zu senden. Umleitungen gelten als Störung: Leitet der Server von http auf https um, gleich die
-https-Adresse eintragen. Lehnt er nur das Senden ab (z. B. falsches Thema oder fehlendes Recht), verschwindet
+https-Adresse eintragen. Ein einmaliger Fehler beim Senden (z. B. HTTP 500)
+gilt nach 10 Minuten ohne weiteren Fehler als behoben. Lehnt er nur das Senden ab (z. B. falsches Thema oder fehlendes Recht), verschwindet
 die Störung nach der nächsten erfolgreichen Meldung oder nach `docker restart usv-waechter`.
 
 **Datenschutz:** Meldungen enthalten keine Gerätenamen, Modelle, Versionen, Seriennummern oder IP-Adressen (per Test abgesichert).
@@ -107,7 +108,7 @@ nach Änderungen an Tokens oder dem Ersatz-Thema `docker restart usv-waechter`.
 
 | Variable | Bedeutung | Vorgabe |
 |---|---|---|
-| `INTERVALL` | Sekunden zwischen zwei Abfragen, höchstens 30 | 10 |
+| `INTERVALL` | Sekunden zwischen zwei Abfragen, 1 bis 30 (andere Werte werden angepasst) | 10 |
 | `BESTAETIGEN` | Abfragen in Folge, bis RB (im Netzbetrieb auch LB) gemeldet wird | 3 |
 | `RB_ENTWARNEN` | Abfragen ohne Alarm bis zur Entwarnung | 30 |
 | `FEHLVERSUCHE` | Fehlversuche bis „nicht erreichbar“ | 6 |

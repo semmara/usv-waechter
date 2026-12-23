@@ -3,6 +3,7 @@
 import http.client
 import http.server
 import json
+import math
 import os
 import signal
 import sys
@@ -53,9 +54,10 @@ def uhrzeit(ts):
 
 def einheit(werte, name, form, teiler=1):
     try:
-        return form.format(float(werte[name]) / teiler)
+        wert = float(werte[name])
     except (KeyError, ValueError):
         return "unbekannt"
+    return form.format(wert / teiler) if math.isfinite(wert) else "unbekannt"
 
 
 def datum(text):

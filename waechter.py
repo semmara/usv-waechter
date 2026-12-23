@@ -5,6 +5,7 @@ Nur Standardbibliothek. Es wird ausschließlich gelesen (LIST VAR), nie ein Befe
 """
 import http.client
 import json
+import math
 import os
 import re
 import signal
@@ -25,7 +26,19 @@ NTFY_ERSATZ_URL = os.environ.get("NTFY_ERSATZ_URL", "").strip()   # leer = kein 
 TOKEN_DATEI = os.environ.get("TOKEN_DATEI", "/run/secrets/usv.env")
 DATEN = os.environ.get("DATEN", "/data")
 
-INTERVALL = float(os.environ.get("INTERVALL", "10"))            # Sekunden zwischen zwei Abfragen
+
+
+def intervall_lesen():
+    """Sekunden zwischen zwei Abfragen, 1 bis 30: darunter würden Server überlastet, darüber gälte der Wächter als tot."""
+    try:
+        wert = float(os.environ.get("INTERVALL", "10"))
+    except ValueError:
+        return 10.0
+    return min(30.0, max(INTERVALL_MIN, wert)) if math.isfinite(wert) else 10.0
+
+
+INTERVALL_MIN = float(os.environ.get("INTERVALL_MIN", "1"))     # kleiner nur für die Tests
+INTERVALL = intervall_lesen()
 BESTAETIGEN = int(os.environ.get("BESTAETIGEN", "3"))           # so oft hintereinander LB/RB im Netzbetrieb
 RB_ENTWARNEN = int(os.environ.get("RB_ENTWARNEN", "30"))        # so oft ohne RB bis zur Entwarnung
 FEHLVERSUCHE = int(os.environ.get("FEHLVERSUCHE", "6"))         # so viele Fehlversuche bis "nicht erreichbar"
@@ -39,6 +52,7 @@ PROC_STAT = os.environ.get("PROC_STAT", "/proc/stat")
 PULS_DATEI = os.environ.get("PULS_DATEI", "/run/usv/puls.json")
 
 HAUPT_PRUEFEN = float(os.environ.get("HAUPT_PRUEFEN", "300"))    # so oft den Hauptserver prüfen, gestört öfter
+SENDEFEHLER_RUHE = float(os.environ.get("SENDEFEHLER_RUHE", "600"))  # so lange bleibt ein Fehler beim Senden sichtbar
 
 ZEITLIMIT = 4            # Sekunden je Verbindung
 ANTWORTLIMIT = 10        # Sekunden auf die Antwort von ntfy, großzügig: ein Abbruch führt zu doppelten Meldungen
@@ -93,9 +107,10 @@ def dauer(sekunden):
 
 def zahl(werte, name):
     try:
-        return float(werte[name])
+        wert = float(werte[name])
     except (KeyError, ValueError):
         return None
+    return wert if math.isfinite(wert) else None    # "inf" und "nan" sind für Python gültige Zahlen
 
 
 def akku_text(werte):
@@ -228,7 +243,9 @@ def ntfy_anfrage(url, token, methode, pfad, daten=None):
     """HTTP-Status. http.client folgt keinen Weiterleitungen, der Token bleibt beim Ziel."""
     adresse = urlsplit(url)
     klasse = http.client.HTTPSConnection if adresse.scheme == "https" else http.client.HTTPConnection
-    verbindung = klasse(adresse.hostname, adresse.port, timeout=ZEITLIMIT)
+    # Port immer angeben: sonst hält http.client das Ende einer IPv6-Adresse für den Port
+    port = adresse.port or (443 if adresse.scheme == "https" else 80)
+    verbindung = klasse(adresse.hostname, port, timeout=ZEITLIMIT)
     kopf = {"Authorization": "Bearer " + token} if token else {}
     if daten is not None:
         kopf["Content-Type"] = "application/json"
@@ -303,6 +320,7 @@ class Waechter:
         self.ziel_fehler = {}       # letzter Fehler je Server, damit er nur einmal im Log steht
         self.haupt_weg_seit = None  # Hauptserver gestört, auch wenn ein Ausweichserver einspringt
         self.haupt_nur_senden = False   # Störung zeigt sich nur beim Senden (z. B. fehlendes Recht)
+        self.sendefehler_bis = 0        # monotonic, bis dahin hebt eine geglückte Prüfung die Störung nicht auf
         self.konfig = konfig_fehler()
         self.speicher_fehler = self.puls_fehler = False
         self.werte = {}             # letzte gelesene USV-Werte, für die Statusansicht
@@ -562,7 +580,10 @@ class Waechter:
                 status, fehler = versuchen(nachricht, ziel)     # ohne Sperre: die Abfrage läuft weiter
                 self.ergebnis(ziel, fehler)
                 if ziel == "haupt":     # Ablehnung beim Senden: die regelmäßige Prüfung sieht sie nicht unbedingt
-                    self.haupt_nur_senden = bool(status and status not in (200, 401, 429, 502, 503, 504))
+                    # 400, 403, 413: falsches Thema oder fehlendes Recht, das bleibt. Anderes kann einmalig sein.
+                    self.haupt_nur_senden = status in (400, 403, 413)
+                    einmalig = status and status not in (200, 400, 401, 403, 413, 429, 502, 503, 504)
+                    self.sendefehler_bis = time.monotonic() + SENDEFEHLER_RUHE if einmalig else 0
                 if not fehler:
                     angenommen = ziel
                     break
@@ -600,6 +621,8 @@ class Waechter:
             if status == 429:       # zu viele Anfragen: sagt nichts über den Server aus
                 return
             fehler = None if status == 200 else f"HTTP {status}"
+            if not fehler and time.monotonic() < self.sendefehler_bis:
+                return
         except Exception as e:
             fehler = fehler_text(e)
         self.ergebnis("haupt", fehler)
@@ -679,6 +702,8 @@ class Waechter:
         log(f"USV-Wächter gestartet: {NUT_USV}@{NUT_HOST}:{NUT_PORT} -> ntfy: {server(NTFY_URL)}, Thema {NTFY_THEMA}"
             + "".join(f", {name}: {server(url)}" for name, url in
                       (("Zweitserver", NTFY_ZWEIT_URL), ("Ersatz-Server", NTFY_ERSATZ_URL)) if url))
+        if os.environ.get("INTERVALL", "10") not in (f"{INTERVALL:g}", str(INTERVALL)):
+            log(f"INTERVALL muss zwischen 1 und 30 liegen, benutzt werden {INTERVALL:g} Sekunden")
         for fehler in self.konfig:
             log(f"Falsche Einstellung in der .env, dieser Server wird nicht benutzt: {fehler}")
         self.start_pruefen()
