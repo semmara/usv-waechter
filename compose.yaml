@@ -1,0 +1,83 @@
+# USV-Wächter – liest den USV-Status von einem NUT-Server und meldet Änderungen über ntfy
+#   - usv-waechter: liest die USV, sendet an ntfy, lauscht nirgends
+#   - usv-status:   zeigt den Status im Browser, ohne Token, ohne Host-Netz, ohne Anmeldung
+# Alle Einstellungen stehen in der .env (Vorlage: .env.example).
+name: usv-waechter
+services:
+  waechter:
+    build: .
+    image: usv-waechter:lokal     # wird vor Ort gebaut
+    container_name: usv-waechter
+    user: "${PUID:-1000}:${PGID:-1000}"
+    # Host-Netz ist auf Synology nötig: DSM beantwortet NUT-Anfragen nur von 127.0.0.1,
+    # aus einem eigenen Docker-Netz kommt "ERR ACCESS-DENIED".
+    network_mode: host
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      NUT_HOST: ${NUT_HOST:-127.0.0.1}
+      NUT_PORT: "${NUT_PORT:-3493}"
+      NUT_USV: ${NUT_USV:-ups}
+      NTFY_URL: ${NTFY_URL:?NTFY_URL fehlt in .env}
+      NTFY_THEMA: ${NTFY_THEMA:-usv}
+      NTFY_ZWEIT_URL: ${NTFY_ZWEIT_URL:-}         # zweiter eigener Server, leer = keiner
+      NTFY_ZWEIT_THEMA: ${NTFY_ZWEIT_THEMA:-}     # leer = gleiches Thema
+      NTFY_ERSATZ_URL: ${NTFY_ERSATZ_URL:-}       # öffentlicher Ersatz, leer = aus
+      INTERVALL: "${INTERVALL:-10}"
+      BESTAETIGEN: "${BESTAETIGEN:-3}"
+      RB_ENTWARNEN: "${RB_ENTWARNEN:-30}"
+      FEHLVERSUCHE: "${FEHLVERSUCHE:-6}"
+      ERINNERUNG: "${ERINNERUNG:-604800}"
+      # Tokens und das geheime Ersatz-Thema fehlen hier absichtlich, der Wächter liest sie aus der Datei unten
+    volumes:
+      - ./data:/data              # zustand.json: gemeldete Ereignisse, wartende Nachrichten
+      # Token als Datei statt als Umgebungsvariable: taucht so nicht in "docker inspect" auf
+      - type: bind
+        source: ./.env
+        target: /run/secrets/usv.env
+        read_only: true
+        bind:
+          create_host_path: false # ohne .env mit Fehler abbrechen, statt einen Ordner anzulegen
+      - puls:/run/usv             # aktueller Stand für Healthcheck und Statusansicht
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m                # kein pids_limit: manche Synology-Kernel können es nicht
+    stop_grace_period: 30s        # genug Zeit für ein geordnetes Ende
+    healthcheck:
+      test: ["CMD", "python", "-I", "-B", "/app/waechter.py", "--gesund"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+  status:
+    build: .
+    image: usv-waechter:lokal
+    container_name: usv-status
+    command: ["python", "-I", "-B", "/app/status.py"]
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${STATUS_ADRESSE:-127.0.0.1}:${STATUS_PORT:-2587}:2587"   # Seite ohne Anmeldung: nur im Heimnetz anbieten
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - puls:/run/usv:ro          # sieht nur den aktuellen Stand, weder .env noch data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "python", "-I", "-B", "/app/status.py", "--gesund"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+volumes:
+  puls:                           # nur im Arbeitsspeicher, wird alle 10 s neu geschrieben
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,mode=0777,noexec,nosuid,nodev"   # ohne festen Besitzer: PUID bleibt änderbar

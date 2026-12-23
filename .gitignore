@@ -1,0 +1,14 @@
+# Persönliche Einstellungen und Geheimnisse
+.env
+.env.*
+!.env.example
+deploy.env
+
+# Laufzeitdaten
+data/*
+!data/.keep
+
+__pycache__/
+*.pyc
+.DS_Store
+.claude/
