@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>USV-Wächter: Stromausfall? Meldung aufs Handy.</title>
+<meta name="description" content="Kleiner Docker-Container, der eine USV über NUT liest und Stromausfall, schwachen Akku und Störungen über ntfy meldet. Mit Statusseite.">
+<meta property="og:title" content="USV-Wächter">
+<meta property="og:description" content="Liest eine USV über NUT und meldet Stromausfall, schwachen Akku und Störungen über ntfy.">
+<meta property="og:image" content="https://semmara.github.io/usv-waechter/bilder/status-ausfall-hell.png">
+<meta property="og:url" content="https://semmara.github.io/usv-waechter/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231a7f43'/%3E%3Cpath d='M18 4 8 18h7l-1 10 10-14h-7z' fill='%23fff'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: light dark; --bg:#f4f5f7; --karte:#fff; --text:#1c1f24; --leise:#5c6470; --linie:#dfe2e7;
+  --gut:#1a7f43; --warn:#9a5b00; --schlecht:#b3261e; --code:#e9ecf0; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171a; --karte:#1f2226; --text:#eceef1; --leise:#a3abb6;
+  --linie:#343940; --gut:#5fd08a; --warn:#f0b04a; --schlecht:#ff8a80; --code:#101215; } }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main, header, footer { max-width:66rem; margin:0 auto; padding:0 1.25rem; }
+a { color:var(--gut); text-underline-offset:.2em; }
+a:focus-visible, pre:focus-visible, .tabelle:focus-visible { outline:3px solid var(--gut); outline-offset:3px; border-radius:.3rem; }
+h1 { font-size:clamp(2.2rem, 6vw, 2.85rem); line-height:1.08; letter-spacing:-.025em; margin:0 0 1.25rem; text-wrap:balance; }
+h2 { font-size:1.75rem; line-height:1.2; letter-spacing:-.01em; margin:0 0 .75rem; text-wrap:balance; }
+h3 { font-size:1.1rem; margin:0 0 .3rem; }
+p { margin:0 0 1rem; max-width:65ch; }
+section { padding:3.25rem 0; border-top:1px solid var(--linie); }
+.start { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr); gap:3rem; align-items:center; padding:3.5rem 0; border:0; }
+.start p { font-size:1.15rem; }
+.name { font-weight:650; margin:0 0 1rem; color:var(--leise); }
+.wege { display:flex; flex-wrap:wrap; gap:.75rem 1.5rem; align-items:center; margin-top:1.75rem; }
+.knopf { background:var(--gut); color:var(--bg); padding:.7rem 1.2rem; border-radius:.6rem; text-decoration:none; font-weight:600; }
+img { display:block; width:100%; height:auto; border:1px solid var(--linie); border-radius:.9rem; }
+figure { margin:0; } figcaption { color:var(--leise); font-size:.9rem; margin-top:.6rem; }
+.paar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.5rem; max-width:52rem; margin-top:1.5rem; }
+.verlauf { list-style:none; margin:1.75rem 0 0; padding:0; max-width:44rem; }
+.verlauf li { display:grid; grid-template-columns:5.5rem minmax(0,1fr); gap:1.25rem; }
+.verlauf time { font-variant-numeric:tabular-nums; color:var(--leise); padding-top:.9rem; text-align:right; }
+.verlauf div { border-left:3px solid var(--farbe); padding:0 0 1.5rem 1.25rem; }
+.verlauf li:last-child div { padding-bottom:0; }
+.meldung { background:var(--karte); border:1px solid var(--linie); border-radius:.9rem; padding:.8rem 1.1rem; margin:0; white-space:pre-line; font-size:.97rem; line-height:1.45; }
+.meldung b { display:block; color:var(--farbe); }
+.akku { --farbe:var(--schlecht); } .netz { --farbe:var(--gut); }
+.punkte { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1.5rem 3rem; margin-top:1.5rem; }
+.punkte p { margin:0; color:var(--leise); }
+.tabelle { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; min-width:32rem; } th, td { text-align:left; padding:.6rem 1rem .6rem 0; border-bottom:1px solid var(--linie); vertical-align:top; }
+th { font-size:.9rem; color:var(--leise); font-weight:600; }
+code { font:.9em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background:var(--code); padding:.1em .35em; border-radius:.3em; }
+pre { background:var(--code); border:1px solid var(--linie); border-radius:.7rem; padding:1rem 1.1rem; overflow-x:auto; margin:0 0 1rem; line-height:1.5; } pre code { background:none; padding:0; }
+.schritte { padding-left:1.4rem; margin:1.5rem 0 0; } .schritte > li { margin-bottom:1.6rem; padding-left:.4rem; } .schritte > li::marker { font-weight:700; color:var(--gut); }
+.achtung { border-left:3px solid var(--warn); padding:.2rem 0 .2rem 1.1rem; }
+.bild { width:100%; height:auto; margin-top:1rem; } .bild rect { fill:var(--karte); stroke:var(--linie); stroke-width:1.5; } .bild .kern { stroke:var(--gut); stroke-width:2.5; }
+.bild text { fill:var(--text); font:600 16px system-ui, sans-serif; text-anchor:middle; } .bild .klein { fill:var(--leise); font-weight:400; font-size:13px; }
+.bild path { fill:none; stroke:var(--leise); stroke-width:2; } .bild .pfeil { fill:var(--leise); stroke:none; } .bild .strich { stroke-dasharray:6 5; }
+.schieben { overflow-x:auto; } .schieben svg { min-width:44rem; }
+footer { padding:2rem 1.25rem 3rem; border-top:1px solid var(--linie); color:var(--leise); font-size:.95rem; }
+@media (max-width:46rem) { .start, .punkte, .paar { grid-template-columns:minmax(0,1fr); } .start { gap:2rem; padding:2.25rem 0; } section { padding:2.5rem 0; }
+  .verlauf li { grid-template-columns:4.1rem minmax(0,1fr); gap:.7rem; } .verlauf time { font-size:.9rem; }
+  table { min-width:0; font-size:.92rem; } th, td { padding-right:.6rem; } }
+</style>
+</head>
+<body>
+<main>
+<div class="start">
+  <div>
+    <p class="name">USV-Wächter</p>
+    <h1>Der Strom fällt aus.<br>Dein Handy weiß es zuerst.</h1>
+    <p>Ein kleiner Docker-Container liest alle 10 Sekunden den Status deiner USV und meldet Stromausfall, schwachen Akku und Störungen über <a href="https://ntfy.sh/">ntfy</a>. Entstanden für Synology mit DSM 7, nutzbar mit jedem <a href="https://networkupstools.org/">NUT</a>-Server, der Lesen ohne Anmeldung erlaubt.</p>
+    <div class="wege"><a class="knopf" href="#einrichten">Einrichten</a><a href="https://github.com/semmara/usv-waechter">Code auf GitHub</a></div>
+  </div>
+  <figure>
+    <picture><source srcset="bilder/status-ausfall-dunkel.png" media="(prefers-color-scheme: dark)"><img src="bilder/status-ausfall-hell.png" width="1080" height="1300" alt="Statusseite während eines Stromausfalls: USV läuft auf Akku, Akkustand 82 Prozent, Restlaufzeit etwa 32 Minuten"></picture>
+    <figcaption>Statusseite während eines Stromausfalls (Beispieldaten)</figcaption>
+  </figure>
+</div>
+
+<section>
+  <h2>So liest sich ein Stromausfall</h2>
+  <p>Jede Meldung sagt in Klartext, was los ist. Gerätenamen, Seriennummern und IP-Adressen stehen nie darin.</p>
+  <ol class="verlauf">
+    <li class="akku"><time>14:02:10</time><div><p class="meldung"><b>Stromausfall</b>Die USV läuft auf Akku.
+Akkustand: 100 %
+Restlaufzeit: ca. 41 Min.</p></div></li>
+    <li class="akku"><time>14:38:50</time><div><p class="meldung"><b>USV-Akku fast leer</b>Das NAS kann jeden Moment ausgehen.
+Akkustand: 9 %
+Restlaufzeit: ca. 2 Min.</p></div></li>
+    <li class="netz"><time>14:39:30</time><div><p class="meldung"><b>Strom wieder da</b>Dauer des Ausfalls: 37 Min.
+Akkustand: 8 %
+Restlaufzeit: ca. 2 Min.</p></div></li>
+  </ol>
+</section>
+
+<section>
+  <h2>So funktioniert es</h2>
+  <p>Der Wächter fragt den NUT-Server nur ab, er schickt der USV nie einen Befehl. Ist dein ntfy-Server nicht erreichbar, kann ein zweiter eigener oder ein öffentlicher Server einspringen.</p>
+  <div class="schieben" tabindex="0" role="region" aria-label="Schaubild, seitlich verschiebbar">
+  <svg class="bild" viewBox="0 0 940 270" role="img" aria-label="Die USV ist per USB mit dem NUT-Server verbunden. Der Wächter liest ihn aus und sendet über ntfy ans Handy, ersatzweise über einen Ausweichserver. Die Statusseite zeigt den Stand im Browser.">
+    <rect x="10" y="50" width="120" height="74" rx="12"/><text x="70" y="93">USV</text>
+    <rect x="200" y="50" width="150" height="74" rx="12"/><text x="275" y="84">NUT-Server</text><text class="klein" x="275" y="106">z. B. im NAS</text>
+    <rect class="kern" x="430" y="50" width="150" height="74" rx="12"/><text x="505" y="84">USV-Wächter</text><text class="klein" x="505" y="106">alle 10 Sekunden</text>
+    <rect x="660" y="10" width="140" height="64" rx="12"/><text x="730" y="47">dein ntfy</text>
+    <rect x="660" y="104" width="140" height="64" rx="12"/><text x="730" y="133">Ausweichserver</text><text class="klein" x="730" y="153">optional</text>
+    <rect x="860" y="54" width="70" height="74" rx="12"/><text x="895" y="96">Handy</text>
+    <rect x="430" y="196" width="150" height="64" rx="12"/><text x="505" y="225">Statusseite</text><text class="klein" x="505" y="245">im Browser</text>
+    <path d="M130 87H190M350 87H420M580 78 650 46M580 98l70 32M800 46l51 27M800 132l51-22M505 124v62"/>
+    <path class="pfeil" d="m200 87-12-6v12zM430 87l-12-6v12zM660 42l-13-1 5 11zM660 135l-8-10-5 11zM860 78l-7-11-6 11zM860 106l-13-1 5 11zM505 196l-6-12h12z"/>
+    <text class="klein" x="160" y="76">USB</text><text class="klein" x="385" y="76">liest</text>
+  </svg></div>
+  <div class="punkte">
+    <div><h3>Meldungen gehen nicht verloren</h3><p>Ist ntfy weg, bleiben sie gespeichert und kommen in der richtigen Reihenfolge nach, mit der Zeit des Ereignisses.</p></div>
+    <div><h3>Ein kurzer Aussetzer löst nichts aus</h3><p>„Akku ersetzen“ wird erst nach drei Abfragen in Folge gemeldet. Ein Stromausfall dagegen sofort.</p></div>
+    <div><h3>Erkennt harte Ausfälle</h3><p>Nach einem Neustart erfährst du, ob das NAS sauber heruntergefahren wurde oder vermutlich einfach ausging.</p></div>
+    <div><h3>Abgeschottet</h3><p>Ohne root, schreibgeschützt, ohne Zusatzrechte und mit 64 MB Speicherlimit. Nur Python-Standardbibliothek.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>Die Statusseite</h2>
+  <p>Eine schlichte Seite für den schnellen Blick. Sie hat keine Anmeldung und gehört deshalb nur ins Heimnetz.</p>
+  <div class="paar">
+    <figure><img loading="lazy" src="bilder/status-netz-hell.png" width="1080" height="1300" alt="Statusseite im Netzbetrieb, helle Darstellung"><figcaption>Netzbetrieb, hell</figcaption></figure>
+    <figure><img loading="lazy" src="bilder/status-netz-dunkel.png" width="1080" height="1300" alt="Statusseite im Netzbetrieb, dunkle Darstellung"><figcaption>Netzbetrieb, dunkel</figcaption></figure>
+  </div>
+</section>
+
+<section>
+  <h2>Was gemeldet wird</h2>
+  <div class="tabelle" tabindex="0" role="region" aria-label="Tabelle der Meldungen"><table>
+    <thead><tr><th>Ereignis</th><th>Wann</th><th>Priorität</th></tr></thead>
+    <tbody>
+    <tr><td>Stromausfall</td><td>sofort</td><td>hoch</td></tr>
+    <tr><td>Akku fast leer</td><td>im Akkubetrieb sofort</td><td>höchste</td></tr>
+    <tr><td>Strom wieder da</td><td>sofort, mit Dauer</td><td>normal</td></tr>
+    <tr><td>Akku ersetzen</td><td>nach 3 Abfragen, danach wöchentlich</td><td>hoch</td></tr>
+    <tr><td>Akku wieder in Ordnung</td><td>nach 5 Minuten ohne Alarm</td><td>hoch</td></tr>
+    <tr><td>USV nicht erreichbar, wieder erreichbar</td><td>nach rund 1 Minute, dann sofort</td><td>hoch</td></tr>
+    <tr><td>NAS neu gestartet</td><td>beim ersten Start danach</td><td>normal</td></tr>
+    </tbody></table></div>
+</section>
+
+<section id="einrichten">
+  <h2>Einrichten</h2>
+  <p>Du brauchst Docker mit Compose, einen NUT-Server und einen ntfy-Server. Auf einer Synology schaltest du den NUT-Server unter <em>Systemsteuerung → Hardware &amp; Energie → USV</em> ein.</p>
+  <ol class="schritte">
+    <li><h3>Code holen und Vorlage kopieren</h3>
+<pre tabindex="0"><code>git clone https://github.com/semmara/usv-waechter.git
+cd usv-waechter
+cp .env.example .env
+chmod 600 .env
+chmod 700 data</code></pre></li>
+    <li><h3>Zugang in ntfy anlegen</h3><p>Das Konto darf nur in dieses eine Thema schreiben:</p>
+<pre tabindex="0"><code>ntfy user add usv
+ntfy access usv usv write-only
+ntfy token add --label=usv-waechter usv</code></pre></li>
+    <li><h3><code>.env</code> ausfüllen</h3>
+<pre tabindex="0"><code>NTFY_URL=http://192.168.1.10:2586    # dein ntfy-Server
+NTFY_THEMA=usv
+NTFY_TOKEN=tk_…                      # aus Schritt 2
+PUID=1000                            # Ausgabe von: id -u
+PGID=1000                            # Ausgabe von: id -g
+STATUS_ADRESSE=192.168.1.10          # Adresse des Servers im Heimnetz</code></pre></li>
+    <li><h3>Starten</h3>
+<pre tabindex="0"><code>docker compose up -d --build</code></pre>
+    <p>Danach das Thema in der ntfy-App abonnieren und die Statusseite unter <code>http://&lt;Server&gt;:2587</code> öffnen.</p></li>
+  </ol>
+  <p class="achtung">Meldungen kommen bei Stromausfall nur an, wenn auch Router und Glasfasermodem an der USV hängen. Der Wächter fährt nichts herunter, er ersetzt keinen NUT-Client.</p>
+  <p>Ausweichserver, Einrichtung per SSH und alle Einstellungen stehen in der <a href="https://github.com/semmara/usv-waechter#readme">README</a>.</p>
+</section>
+
+<section lang="en">
+  <h2>In English</h2>
+  <p>USV-Wächter is a small Docker container that polls a UPS via NUT (read-only) and sends power failure, battery and connectivity alerts through ntfy. It includes a simple status page. Messages, code comments and documentation are in German.</p>
+</section>
+</main>
+<footer>© 2026 Rainer Semma, <a href="https://github.com/semmara/usv-waechter/blob/main/LICENSE">MIT-Lizenz</a>. Bilder und Meldungen zeigen Beispieldaten.</footer>
+</body>
+</html>

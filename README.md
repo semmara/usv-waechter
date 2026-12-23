@@ -4,6 +4,10 @@ Kleiner Docker-Container, der alle 10 Sekunden den Status einer USV über [NUT](
 über [ntfy](https://ntfy.sh/) meldet: Stromausfall, Akku fast leer, Akku ersetzen, USV nicht erreichbar, NAS neu gestartet.
 Dazu gibt es eine schlichte Statusseite im Browser.
 
+**[Projektseite mit Bildern und Anleitung](https://semmara.github.io/usv-waechter/)**
+
+<img src="docs/bilder/status-ausfall-hell.png" width="380" alt="Statusseite während eines Stromausfalls (Beispieldaten)">
+
 Entstanden für eine Synology mit DSM 7, deren eingebauter USV-Dienst ein NUT-Server ist. Läuft mit jedem NUT-Server, der Lesen ohne
 Anmeldung erlaubt. Nur Python-Standardbibliothek, keine Zusatzpakete.
 
@@ -22,7 +26,7 @@ Anmeldung erlaubt. Nur Python-Standardbibliothek, keine Zusatzpakete.
 Voraussetzungen: Docker mit Compose, ein NUT-Server und ein ntfy-Server. Auf Synology: *Systemsteuerung → Hardware & Energie → USV* aktivieren.
 
 ```
-git clone <dieses Repo> usv-waechter && cd usv-waechter
+git clone https://github.com/semmara/usv-waechter.git && cd usv-waechter
 cp .env.example .env && chmod 600 .env     # anpassen
 chmod 700 data
 docker compose up -d --build
@@ -126,4 +130,4 @@ Spielt alle Ereignisse mit nachgestelltem NUT- und ntfy-Server durch, ohne USV u
 
 ## Lizenz
 
-[MIT](LICENSE)
+[MIT](LICENSE), © 2026 Rainer Semma
